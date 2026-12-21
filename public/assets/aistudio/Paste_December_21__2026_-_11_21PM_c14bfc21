@@ -1,0 +1,260 @@
+You are building "Pulsarity" — a flagship, production-grade visual web & application design IDE combined with a multi-agent AI engineering workspace.
+
+Do NOT build a generic template, toy prototype, or stereotypical "AI-looking" dashboard. Avoid neon glows, purple/blue gradient spam, excessive glassmorphism, or decorative sparkle clichés. Pulsarity must look and feel like a razor-sharp, calm, authoritative desktop-class engineering tool (inspired by the visual restraint and precision of Linear, Figma Dev Mode, and modern IDEs) with crisp 1px borders, clean solid elevated surfaces, clear spatial hierarchy, high legibility, and zero visual clutter.
+
+IMPORTANT ARCHITECTURAL RULES:
+- Stack: React + TypeScript + Tailwind CSS (clean modular architecture under /src/components, /src/features, /src/services, /src/store, /src/types, /src/utils).
+- Organize state cleanly via modular React contexts or Zustand-style store persisted safely to localStorage with debounced auto-save.
+- Separate all backend-dependent logic behind clean service adapters (`authService.ts`, `aiRouterService.ts`, `projectStore.ts`, `gitService.ts`, `exportService.ts`, `importService.ts`) so the app works completely in the browser today (with real Gemini integration where supported, real JSZip export, and realistic client-side simulations where server infrastructure/SMTP/Stripe would be required) AND can swap to a real backend later effortlessly.
+- Every button, modal, toggle, dropdown, tab, and control MUST be interactive and genuinely wired to state—no dead placeholder buttons or empty "Coming soon" screens.
+- Use `DOMPurify` (or a strict HTML/SVG sanitizer stripping `<script>` and dangerous `on*` handlers) before rendering any AI-generated or user-imported HTML into preview iframes.
+- Include realistic, clean sample starter data (one starter project, a few polished reusable components in the library, sample color presets, sample instruction templates) so the workspace immediately feels alive and inspectable.
+
+================================================================
+1. BRAND IDENTITY, DYNAMIC LOGO, THEME & TYPOGRAPHY
+================================================================
+- App Name: Pulsarity
+- Dynamic Logo Component (`<PulsarityLogo />`):
+  - I am attaching the official Pulsarity transparent PNG cutout logo with this prompt. Save/use that attached PNG asset directly.
+  - Render the logo inside a wrapper using CSS masking (`mask-image: url(...)`, `-webkit-mask-image: url(...)`, `mask-size: contain`, `mask-repeat: no-repeat`, `mask-position: center`) over a solid `background-color: var(--pulsarity-accent)`.
+  - Because the attached PNG is transparent through its cutout shape, this ensures the logo defaults to our muted green accent AND automatically recolors live everywhere in the app (Login, Register, Navbar, Sidebar, Footer, Splash/Loading) whenever the user picks a different brand accent color in Settings!
+  - Include a subtle fallback inline geometric mark ONLY if the PNG fails to load.
+- Default Theme & Color System (CSS custom properties bound globally):
+  - Theme mode toggle: **Dark** (default) and **Light**.
+    - Dark surfaces: `#0E1113` (app bg), `#15191C` (panel/surface), `#1C2226` (elevated/hover), `#262E34` (crisp 1px border).
+    - Light surfaces: `#F5F6F7` (app bg), `#FFFFFF` (panel/surface), `#EEF0F2` (elevated/hover), `#D9DFE3` (crisp 1px border).
+  - Text Color Toggle (explicit user setting): **Crisp White** (`#F4F6F8` / `#C7D0D6` muted) vs **Deep Black** (`#0F1214` / `#4B555D` muted) — auto-sensible default per theme, with manual override + automatic low-contrast warning if user picks dark text on dark bg.
+  - Secondary / Accent Color:
+    - Default: **Muted, calm forest-sage green `#3F876A`** (hover `#35735A`, subtle tint `rgba(63,135,106,0.14)`, soft border `rgba(63,135,106,0.38)`). NOT bright neon green.
+    - Settings panel MUST let the user change the global Pulsarity accent color via presets (Muted Green, Slate Blue, Terracotta, Warm Amber, Steel Teal, Plum Mute, Graphite, Burgundy) or full custom color picker, instantly updating all primary actions, active tabs, focus rings, inspect outlines, AND the Pulsarity logo.
+- Typography:
+  - Normal, slightly bold, ultra-legible sans-serif pairing (e.g., `Inter` or `Plus Jakarta Sans` for UI, `JetBrains Mono` for code/DOM tags/CSS values). Base UI text weight 450–500, section labels/buttons 600, headings 650–700.
+  - Include UI Language selector in Settings (`English` default, `Srpski` partial/UI toggle ready).
+
+================================================================
+2. ENTRY FLOW: LOGIN, REGISTER, 2FA, SUBSCRIPTION, PAYMENT & DEMO
+================================================================
+When unauthenticated, show a crisp, calm split entry screen featuring the dynamically colored Pulsarity logo, clean value proposition, and 3 entry paths: **Login**, **Register**, and **Try Demo Mode**.
+
+A. LOGIN FLOW:
+- Fields: Email, Password (with show/hide toggle & inline validation), "Remember me" checkbox, "Forgot password?" recovery modal flow.
+- Two-Factor Authentication (2FA) step after password validation:
+  - 6-digit OTP/Authenticator code segmented input (supports paste & auto-advance), countdown timer, "Resend code" button, option to switch to "Use backup recovery code", and helpful subtle sandbox note (`Use any 6 digits, e.g., 123456, in preview mode`).
+
+B. REGISTER FLOW (Clean 4-Step Progress Stepper):
+- Step 1 — Account Credentials: First Name, Last Name, Email, Password (with live strength meter & requirements checklist), Confirm Password, Date of Birth (date picker with 18+/age validation hint).
+- Step 2 — Organization & Billing Address: Company / School / University *(explicitly optional)*, Role/Occupation *(optional)*, Country (searchable dropdown with Serbia, EU, US, UK, etc.), City, Street & House Number, Postal / ZIP Code.
+- Step 3 — Subscription Plan Selection:
+  - Monthly / Annual billing toggle (Annual shows savings badge).
+  - Plans: **Starter** (Solo builder), **Pro** (Full IDE, 5 custom API models, unlimited libraries, exports), **Studio / Team** (Shared org libraries, team roles, unlimited Git repos), **Enterprise** (SSO, custom SLA, private deployment).
+  - Clear feature comparison matrix (Projects, Exports, Custom AI API slots, Library items, Asset storage, Git sync, AI #3 pre-export).
+- Step 4 — Payment & Checkout Confirmation:
+  - Payment Method selector: Credit/Debit Card (formatted card number, expiry, CVC, cardholder name), PayPal, Bank Transfer / Wire (SEPA/IBAN info preview), Apple Pay / Google Pay quick flow.
+  - Billing Email (defaults to registration email, editable), Optional Company VAT / Tax ID & invoice name, Billing Address pre-filled from Step 2 (toggle to use different billing address), Promo/Coupon code field (`PULSAR20` mock discount), itemized Order Summary (subtotal, tax/VAT line, total), Terms of Service & Privacy Policy checkboxes.
+  - Processing step -> Clean confirmation receipt screen showing confirmation email sent summary + button **"Enter Pulsarity Dashboard"**.
+
+C. DEMO MODE:
+- Enters the full workspace with a persistent subtle **DEMO MODE** badge in the top bar (plus quick "Create Account / Upgrade" CTA).
+- Demo users CAN test creating/styling elements, AI UI preview, inspect mode, and theme switching.
+- Demo users CANNOT permanently save full websites to cloud accounts, push to Git, save org libraries across sessions, or download full framework project exports—triggering a crisp, respectful "Sign up / Choose a plan to unlock saving & full project exports" modal when attempted.
+
+================================================================
+3. DASHBOARD (MAIN HUB) & NEW PROJECT WIZARD
+================================================================
+After Login / Register / Demo, show the main Dashboard shell:
+- **Top Navbar**: Pulsarity logo (clickable -> Home), Global Search / Command Palette trigger (`Ctrl+K` / `Cmd+K`), Quick Mode/Project Breadcrumb, Theme (Dark/Light) & Accent quick button, Notifications bell popover, Account Avatar dropdown (Profile & 2FA Settings, Billing & Subscription, Preferences, Sign Out).
+- **Left Sidebar (collapsible)**:
+  - Overview / Projects
+  - Component Library (Global Vault)
+  - Asset & Media Gallery
+  - AI Models & API Keys (Global Pool)
+  - Prompt Instruction Library (Global Reusable Prompts)
+  - Git Repositories
+  - Import Existing Project
+  - Design Tokens & Brand Kits
+  - Billing & Plan
+  - Settings (Theme, Accent Color, Text Color, Auto-save defaults, Language, Shortcuts)
+  - Logout button pinned at bottom
+- **Footer**: App version (`Pulsarity v1.0`), System status indicator, Docs, API Guide, Terms, Privacy, Support, Cookie Preferences, Copyright `© 2026 Pulsarity`.
+
+**Main Overview / Projects Panel**:
+- Project cards & list view toggle with filter/sort (All, Websites, Apps, Services, Recent, Favorites), search bar, stack badges, last modified timestamp, autosave indicator, and actions (Open, Duplicate, Rename, Export, Push to Git, Delete with confirmation).
+- **"Create New Project" Wizard Modal**:
+  1. **Project Type**: Website, Web Application, SaaS Dashboard, E-commerce Storefront, Landing Page, Portfolio, Blog / Content Site, Admin Panel, Documentation Site, Web Service / API Dashboard, Mobile-First PWA, Email Template.
+  2. **Framework**: React, Next.js (App Router), Vue.js 3, Nuxt, SvelteKit, Angular, Astro, SolidJS, Vanilla HTML5 (and if Service/API selected, optional companion stack tag like Node.js/Express, Spring Boot, FastAPI, Go Gin).
+  3. **Language**: TypeScript, JavaScript, TSX/JSX (+ optional companion backend language hint if Service selected).
+  4. **Default Styling System**: Tailwind CSS, Bootstrap 5, Pure CSS / CSS Modules, SCSS / Sass, Styled Components, Unstyled Semantic.
+  5. **Project Details & Settings**: Project Name, Description, Tags/Folder, Starter Canvas (Blank White, Starter Header+Hero+Footer, Dashboard Shell, Landing Skeleton), **Auto-Save toggle** + interval (10s / 30s / 60s / On Change), Save Destination (Local Browser Storage / Account Cloud Vault / Link Git Repo later), Default Breakpoints (Mobile 375px, Tablet 768px, Laptop 1280px, Desktop 1440px).
+  6. Note clearly on creation: Framework, Language, and Default Styling are locked into the project's mandatory AI instructions.
+
+================================================================
+4. INSIDE A PROJECT: TOP WORKSPACE BAR & TWO SEAMLESS MODES
+================================================================
+Inside a project, show a sleek compact workspace header:
+- Back to Dashboard + Project Name + Locked Stack Pills (e.g., `Next.js` · `TypeScript` · `Tailwind`)
+- **Primary Mode Switcher** (prominent segmented toggle):
+  - **Mode 1: Element Studio** *(Full-screen tools & isolated element creation — full website hidden)*
+  - **Mode 2: Split Builder** *(Live website on left + Inspect Element + all Element Studio tools on right)*
+- Multi-Page Selector (`/`, `/about`, `/pricing`, plus "+ Add Page", rename/delete/duplicate page)
+- Undo / Redo (30-step history stack) + **Snapshots** button (create/restore named checkpoints)
+- Preview Full Website button (modal/full-screen preview with device sizes + orientation flip)
+- Auto-save status indicator, `Ctrl+K` Command Palette trigger, **Import**, **Git**, **Library**, and **Pre-Export (AI #3)** primary CTA.
+
+----------------------------------------------------------------
+MODE 1 — ELEMENT STUDIO (NO FULL SITE ON SCREEN; FULL CONTROL)
+----------------------------------------------------------------
+A calm 3-column desktop IDE layout:
+- **Left Panel — Element Catalog & Project Library**:
+  - Searchable, categorized catalog of **all major UI elements**:
+    - *Actions & Basics*: Button, Icon Button, Button Group, Split Button, Link, Badge, Chip/Tag, Tooltip, Popover, Divider.
+    - *Navigation*: Navbar, Sidebar, Drawer, Footer, Breadcrumbs, Tabs, Pagination, Stepper, Dropdown Menu, Command Palette.
+    - *Forms & Inputs*: Textbox (Input), Textarea, Password Input, Search Bar, Number Stepper, Select Dropdown, Multi-Select, Checkbox, Radio Button Group, Toggle Switch, Range Slider (single & dual), Date/Time Picker, Color Picker, File Dropzone, OTP/PIN Input, Rating Stars, Rich Text Editor.
+    - *Layout & Sections*: Section, Container, Card, Hero Section, Pricing Card, Feature Grid, Testimonial Card, Stats/KPI Card, Accordion, Collapse, Modal/Dialog, Alert/Banner, Toast/Snackbar, Empty State.
+    - *Media & Complex Data*: Image Frame, Avatar / Avatar Group, Video Player, Audio Player, Slideshow / Carousel, Interactive Map Widget (styled placeholder with pin/zoom/layer props), Data Table (sortable/filterable/paginated columns), List Group, Progress Bar, Circular Ring Progress, Spinner, Skeleton Loader, Timeline, Kanban Card, Calendar Widget, Code Block, Chart Container (Bar/Line/Pie preview), Chat Bubble.
+  - Switchable tab inside left panel for **My Saved Library** (Global & Project elements) — click to load, duplicate, rename, tag, or delete.
+  - **Per-Element Styling Engine Selector**: Let user switch the target styling syntax for the current element (`Tailwind CSS`, `Bootstrap 5`, `Pure CSS`, `SCSS`, `CSS Modules`), with a smart warning banner if different from project default and a one-click "Convert to Project Default" option.
+
+- **Center Canvas — Instant Live Isolated Element Preview**:
+  - The element MUST render **live and instantaneously** as the user changes ANY slider/color/text OR when AI #1 generates/modifies it.
+  - Controls bar above preview: Preview Backdrop toggle (Checkerboard / Light / Dark / Custom bg), Interactive State simulator (`Default`, `Hover`, `Active`, `Focus`, `Disabled`, `Loading`, `Error`), Responsive preview width slider (`px` / presets), Zoom (`50%`–`200%`), Animation Replay/Play/Pause button, **WCAG Contrast Ratio badge (AA/AAA)** auto-calculated from text vs background color, toggle between **Visual Preview**, **Generated Code**, and **Split Visual+Code**.
+  - Action bar below preview: Element Name input (so AI Composer can refer to it clearly by name, e.g. `HeroPrimaryBtn`), Tag/Category selector, **"Save to Library"** button (save globally or project-only), **"Copy Element Code"**, **"Send to Split Builder"**.
+
+- **Right Panel — Granular Manual Controls + AI #1 (Tabbed: `Style`, `Layout`, `Content & Media`, `Motion`, `AI Element`)**:
+  1. **Style & Color Studio**:
+     - Full advanced color picker (HEX, RGB, HSL, HSV, OKLCH inputs, Saturation/Hue canvas, Alpha/Opacity slider, EyeDropper API button when browser supports it, Gradient Builder: solid / linear / radial / conic with angle & multi-stop editor).
+     - Apply independently to: Background, Text, Border, Outline, Shadow, Icon, Hover Background/Text.
+     - **Saved Color Swatches (REQUIRED)**:
+       - **5 Recent Colors** row (automatically tracked from user picks).
+       - **5 Favorite Colors** row (user can pin/star/replace any of the 5 slots).
+       - Explicit **Scope Toggle**: `This Project Only` vs `All Projects (Global)`.
+     - Borders & Outline: Individual side border width/style/color, **Outline** (width, style, color, offset), Border Radius (linked or 4 individual corners, px/%/full).
+     - Effects & Visibility: Box Shadow builder (multi-layer x/y/blur/spread/color/inset), Backdrop Blur, Filters (brightness, contrast, saturate, grayscale, blur), Opacity, Cursor, **Visibility** (visible, hidden, display none, per-breakpoint show/hide toggles for Mobile/Tablet/Desktop).
+  2. **Layout & Box Model**:
+     - Interactive visual Margin/Padding box diagram (linked or individual sides).
+     - Width, Min/Max Width, Height, Min/Max Height (units: `px`, `%`, `rem`, `em`, `vw`, `vh`, `auto`, `fit-content`, `100%`).
+     - Display (`block`, `inline-block`, `flex`, `inline-flex`, `grid`, `none`), Flex/Grid controls (direction, justify, align, wrap, gap, columns/rows), Position (`static`, `relative`, `absolute`, `fixed`, `sticky` + top/right/bottom/left + z-index), Overflow (`visible`, `hidden`, `scroll`, `auto`).
+  3. **Typography, Content & Conditional Media**:
+     - Font Family (system + popular Google Fonts selector), Font Weight (`100`–`900`), Size, Line Height, Letter Spacing, Text Align, Text Transform, Decoration, Text Shadow, Whitespace/Truncate.
+     - Element text, placeholder, label, options list (for dropdown/radio/table columns/navbar links/slides), HTML attributes (`id`, `className`, `name`, `href`, `target`, `aria-label`, `role`, `data-*`, `disabled`, `required`).
+     - **Contextual Media / Image Upload** (shown dynamically when relevant to element type like Button icon, Card, Hero, Navbar logo, Avatar, Image, Slideshow, Map background, Video): Upload image/video from computer, Pick from **Pulsarity Asset Gallery**, Paste URL, quick Icon picker, Object-fit (`cover`, `contain`, `fill`), Object-position, Aspect Ratio, Alt text.
+  4. **Animation & Motion Studio (Figma/Lottie-exceeding control)**:
+     - Animation Category & Type: None, Entrance (`Fade In`, `Slide Up/Down/Left/Right`, `Zoom In/Out`, `Bounce In`, `Flip X/Y`, `Rotate In`, `Blur Reveal`), Emphasis (`Pulse`, `Shake`, `Swing`, `Shimmer`, `Heartbeat`, `Rubber Band`, `Wobble`), Continuous (`Float`, `Spin`, `Marquee`, `Gradient Shift`), Hover/Interaction (`Lift`, `Scale`, `Press`, `Glow Border`, `Magnetic`, `Slide Fill`, `Icon Nudge`), Scroll Reveal toggle.
+     - Full Timing Controls: Duration (`ms` / `s`), Delay, Easing (`ease`, `ease-in-out`, `linear`, spring presets, interactive cubic-bezier numeric/curve editor), Iteration Count (`1`, `2`, `3`, `5`, `infinite`), Direction (`normal`, `reverse`, `alternate`, `alternate-reverse`), Fill Mode (`none`, `forwards`, `backwards`, `both`), Transform Origin, Custom CSS Keyframes editor.
+     - Exports real clean CSS keyframes / Tailwind arbitrary classes / Framer Motion snippet preview.
+  5. **AI #1 — Element AI Panel**:
+     - **Action Mode**: `Modify Current Element` (iterates on live canvas element) vs `Generate Completely New` (starts fresh).
+     - **AI Model Selector (Independent Slot #1)**:
+       - Dropdown showing **5 Built-in Free Models** (e.g., *Gemini Flash Fast*, *Gemini Pro Balanced*, *Pulsar Lite Coder*, *Pulsar UI Designer*, *Pulsar Compact*) AND **up to 5 Custom User API Models** (with "Manage API Models" modal: Name, Provider [`OpenAI`, `Anthropic`, `Google Gemini`, `Groq`, `Mistral`, `OpenRouter`, `Ollama/Local`, `Custom OpenAI-Compatible`], Base URL, Model ID, masked API Key, Test Connection button, max 5 custom cap enforced cleanly with delete/edit).
+       - Note in modal: custom API keys are stored client-side in this preview (recommend backend proxy in production).
+     - **Instructions Manager for AI #1**:
+       - **Mandatory Locked System Instruction** (visible with lock icon — **CANNOT be toggled off or deleted**): Automatically instructs AI #1 to write code strictly matching the active project's Framework, Language, and Styling choice (plus active element's chosen styling override if switched).
+       - **Code Comments Toggle**: `Include helpful code comments` ON / OFF.
+       - **Custom Saved Instruction Library**: Add unlimited named custom instructions, save to Account Library, reuse across any project, toggle individual instructions **ON / OFF** per active model on the current project, edit/delete custom ones.
+     - **Attach Files/Assets**: Attach images, code files, JSON, or folders directly to the prompt context (via upload or pick from Gallery).
+     - Prompt textarea + Quick Preset Chips + **"Run Element AI"** -> immediately updates the live visual element preview AND keeps a revert button.
+
+- **Bottom Collapsible Drawer inside Mode 1 — "AI Page Composer (Assemble Site from Elements)"**:
+  - Since the full site is hidden in Mode 1, users use this dedicated panel to build the actual page!
+  - Multi-select chip picker / `@` autocomplete to reference saved elements **by exact name** (e.g., `@MainNavbar`, `@HeroBanner`, `@PrimaryCTA`, `@PricingGrid`, `@SiteFooter`).
+  - Textarea describing layout order, visual grouping, spacing, connections/navigation links, interactive behavior, and **explicit responsive rules for Mobile / Tablet / Laptop / Desktop**.
+  - Locked automatic project-stack instruction applies here too.
+  - Actions: **"Assemble Page with AI"**, **"Preview Full Website"**, **"Save Project"**, **"Export / Go to AI #3"**.
+
+----------------------------------------------------------------
+MODE 2 — SPLIT BUILDER (LIVE SITE + INSPECT + ALL TOOLS)
+----------------------------------------------------------------
+Seamlessly switchable with Mode 1 (shares exact same project state, library, colors, pages, and assets):
+- **Left Side (resizable split handle, ~60% default)**:
+  - Sandboxed live website `<iframe>` rendering the current page with Tailwind/Bootstrap/CSS support.
+  - Top Canvas Toolbar: Responsive Viewport presets (`Mobile 375`, `Tablet 768`, `Laptop 1280`, `Desktop 1440`, Custom `px`), Rotate orientation, Zoom, Grid/Ruler Guides toggle, **Inspect Element Mode** toggle, **DOM Layer Tree** drawer toggle.
+  - **Inspect Element Mode**:
+    - Hovering ANY element inside the iframe (`header`, `nav`, `div`, `section`, `button`, `img`, `form`, `footer`, etc.) shows a crisp outline in the user's Pulsarity accent color + badge (`<tag> #id data-node-id`).
+    - Clicking locks the selection and displays its **DOM Breadcrumb** (`body > main > section > div.flex`), tag info, current classes/styles, and quick actions (Delete, Duplicate, Wrap in div, Move Up/Down, Copy node HTML, Save node to Element Library).
+    - **DOM Layer Tree**: Collapsible hierarchical tree mirroring the iframe so nested or zero-height elements can be selected easily.
+- **Right Side (~40% default, cleanly scrollable & tabbed)**:
+  - Tabbed access to ALL Mode 1 capabilities without losing anything: **`Place & AI #2`**, **`Create / Edit Element`**, **`Library`**, **`Media`**, **`Tokens & Audit`**.
+  - **`Place & AI #2` Tab (Core Split Workflow)**:
+    - Shows the **Currently Selected DOM Target** (tag, ID, `data-node-id`, snippet preview) + the **Chosen Element to Insert** (from Mode 1 Studio or Component Library).
+    - **Placement Position**: `Inside (Start)`, `Inside (End)`, `Before Selected`, `After Selected`, `Replace Selected`.
+    - **Two Insertion Options**:
+      1. **Direct Manual Insert** (places element instantly without calling AI).
+      2. **Smart AI #2 Placement** (textarea for natural instructions: e.g., *"place on the right side of the navbar aligned vertically, keep mobile menu spacing balanced, match typography"*).
+    - **AI #2 — Site Layout / Editor AI (COMPLETELY INDEPENDENT from AI #1!)**:
+      - **Separate Model Selector (Independent Slot #2)**: Pulls from the same pool (5 free + up to 5 custom API models), BUT stores its choice **separately** from AI #1 (with scope toggle: `For This Project` vs `Default for All Projects`). Changing AI #1 to Claude/Custom NEVER switches AI #2 away from Gemini (or vice versa)!
+      - **Element Mutation Mode Toggle (CRITICAL)**:
+        - `Preserve Exact Element` (insert unmodified copy as-is)
+        - `Allow AI to Adapt Instance` (AI may modify colors/spacing/copy of the **inserted instance ONLY** to fit the site — **explicitly guarantee the original saved element in the Component Library remains 100% untouched!**).
+      - **Instructions Manager for AI #2**:
+        - **Mandatory Locked Stack Instruction** (Framework, Language, Styling — **CANNOT be toggled off or deleted**).
+        - **Protected Auto-Fit & Layout Integrity Instruction** (*"Automatically place elements cleanly, scale spacing, alignment, contrast, and responsive breakpoints to match the rest of the website without breaking existing layout."*): **Can be toggled ON / OFF, CANNOT be deleted!** (Show lock-shield icon: "Protected rule — toggleable, non-deletable").
+        - **Code Comments Toggle** (independent ON/OFF for AI #2).
+        - **Custom Saved Instruction Library** (same shared reusable vault, toggled independently for AI #2).
+      - **Attach Files/Folders/Images** directly to AI #2 prompt.
+      - **Before/After Diff & Safety Gate**: After AI #2 generates a surgical DOM patch, show a concise summary/diff preview banner inside the panel with **"Accept Changes"** / **"Reject & Revert"**. Ensure every newly inserted HTML element automatically gets unique `data-node-id` attributes so users can immediately inspect and re-edit it!
+  - **`Tokens & Audit` Tab**:
+    - Global Project Design Tokens (brand colors, typography scale, spacing scale, radii)
+    - Automated Quick Audit: Missing `alt` tags, low contrast elements, empty buttons/links, heading order warnings, horizontal overflow notice — click an issue to jump & select that node in the iframe!
+
+================================================================
+5. MEDIA GALLERY, IMAGE EDITOR & AI IMAGE GENERATION
+================================================================
+Accessible globally from Dashboard Sidebar AND inside Mode 1 / Mode 2 modals:
+- Folder/tag organization (`Images`, `Icons`, `SVGs`, `Videos`, `Audio`, `Code & Refs`, `Generated`).
+- Upload files/folders (multi-file drag-and-drop).
+- Grid/List preview, metadata (dimensions, file size, usage count, alt text).
+- **In-Browser Quick Image Editor Modal**: Crop/aspect ratio presets (`1:1`, `16:9`, `4:3`, `9:16`, free), rotate/flip, brightness, contrast, saturation, blur, grayscale sliders, export adjusted copy or insert straight into active element / site node.
+- **AI Image Generator Tab**: Prompt, negative/exclude notes, style preset (Photorealistic, Minimal Studio, 3D Isometric, Flat Vector, Editorial, Product Shot), aspect ratio, save directly to Gallery.
+- Both AI #1 and AI #2 can browse and attach items directly from this Gallery.
+
+================================================================
+6. AI #3 (PRE-EXPORT ENGINEER AI) & EXPORT CENTER
+================================================================
+Dedicated modal / workspace tab launched before exporting or downloading a project:
+- **Independent AI #3 Model Slot** (separate from AI #1 and AI #2) with **Locked Project Stack Instruction** (non-deletable, cannot turn off) enforcing exact project stack (`React/Next.js/Vue`, `TS/JS`, `Tailwind/Bootstrap`, etc.).
+- **Pre-Export Custom Task Box**: Optional instructions (e.g., *"Add SEO metadata and OpenGraph tags"*, *"Extract config constants"*, *"Add Dockerfile & README"*, *"Refactor repeated buttons into components"*).
+- **Pre-Export Checkboxes & Settings**:
+  - `Auto-organize folder structure & clean file names` (shows live **File Tree Preview**, e.g. `src/components/`, `src/pages/` or `app/`, `src/assets/`, `src/styles/`, `public/`, `package.json`, `tsconfig.json`, `README.md`).
+  - `Include code comments in exported codebase` (ON / OFF).
+  - **`Generate downloadable Image Placement Guide (.txt)`** — when checked, generates a structured `.txt` file listing every exact file path, tag/element selector, `data-node-id`, and human instruction explaining where to manually place/replace local images in the exported code (and optionally inserts clearly marked `<!-- PULSARITY_IMAGE_SLOT: ... -->` / `{/* PULSARITY_IMAGE_SLOT: ... */}` comments into the code!).
+- **Export Actions (use real client-side file downloads via `JSZip` or blob generators)**:
+  - Download **Full Project `.zip`** (respects locked stack, clean folder structure, optional comments, optional image guide `.txt`).
+  - Download **Image Placement Guide `.txt`** individually.
+  - Export Single Standalone `.html` file.
+  - Export Design Tokens (`tokens.json` & `variables.css`).
+  - Export Component Library Backup (`.json`).
+  - Copy individual component/page code to clipboard.
+
+================================================================
+7. FULL GIT REPOSITORY INTEGRATION
+================================================================
+Accessible from Dashboard Sidebar AND inside Project top bar:
+- Connect Repository panel: Provider (`GitHub`, `GitLab`, `Bitbucket`, `Custom Git URL`), Repo URL, Branch, Personal Access Token (masked input + clear security disclaimer for client-side prototype), "Test & Connect" button.
+- Full Git Workspace UI:
+  - Clone / Pull remote project into Pulsarity.
+  - Branch selector, Create New Branch, Switch Branch.
+  - File Status list (`Modified`, `Added`, `Deleted`, `Untracked`) with Stage / Unstage toggles and inline visual file diff viewer.
+  - Commit message box (plus "Generate Commit Message with AI" button), **Commit**, **Push**, **Pull / Sync**, **Discard Changes**.
+  - Commit History timeline with author, message, hash, timestamp, and file count.
+- Make GitHub REST API optional when a real token is provided, with clean fallback simulation mode so every interaction works reliably inside AI Studio preview without breaking on CORS.
+
+================================================================
+8. EXISTING PROJECT IMPORTER (AI REVERSE-ENGINEERING)
+================================================================
+Allows bringing an existing website/app project into Pulsarity and editing it just like a native project:
+- Upload `.zip` archive, select local project folder (`webkitdirectory`), paste multi-file snippets, or pull from connected Git repo.
+- **Step 1 — Auto-Detection Scan**: AI analyzes structure and displays detected **Framework, Language, Styling System, Entry Files, Page Routes, and Design Tokens (extracted colors & fonts)**.
+- **Step 2 — Component Extraction & Naming Review Table**:
+  - Lists every extracted UI element/component with small visual preview thumbnail / code badge, detected type (`Navbar`, `Button`, `Card`, `Hero`, `Form`, etc.).
+  - Inline controls per row: **Rename manually**, **Keep / Delete (Exclude)** checkbox, Edit category.
+  - Bulk button: **"Auto-Name All with AI"** (assigns clean semantic PascalCase names).
+- **Step 3 — Confirm Import**: Imports the pages, tokens, assets, and kept components cleanly into Mode 1 (Element Studio) and Mode 2 (Split Builder) with auto-assigned `data-node-id` attributes so users can immediately inspect and modify the imported project!
+
+================================================================
+9. GLOBAL SETTINGS, COMMAND PALETTE & POLISH
+================================================================
+- **Command Palette (`Ctrl+K` / `Cmd+K`)**: Keyboard-navigable search for switching modes, jumping to pages, opening panels, adding elements, toggling Inspect/Theme, running Audit, opening Git/Import/Export.
+- **Settings Page**: Theme (Dark/Light), Text Color (White/Black), Global Pulsarity Accent Color (updates UI & masked PNG logo live!), Font Scale, Default Auto-Save behavior, Keyboard Shortcuts reference table, Account/Profile & 2FA management, Subscription/Billing history mock, Data Backup / Clear Local Storage reset.
+- **Clean Responsive Shell**: Desktop-first IDE optimization (1280px–1920px+) that degrades gracefully on smaller laptop/tablet viewports via collapsible sidebars/drawers without horizontal layout breakage.
+- **Visual Craft Verification**: Ensure crisp typography spacing, clear empty states, accessible contrast by default, subtle non-distracting transitions, toast notifications for every save/copy/export/AI action, and proper confirmation dialogs for destructive actions (delete project/component/API key/branch discard).
+
+Build the complete, working Pulsarity application now with clean, error-free TypeScript and zero broken controls.

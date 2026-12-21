@@ -1,0 +1,8 @@
+{
+  "name": "Pulsarity",
+  "description": "A flagship visual web and application design IDE combined with a multi-agent AI engineering workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

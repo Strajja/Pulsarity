@@ -1,4 +1,5 @@
 import type { GitCommit, GitRepoState } from '../types/pulsarity';
+import { fetchGitHubBranches } from './clientCredentials';
 
 export function makeCommitHash(): string {
   return Math.random().toString(16).slice(2, 9);
@@ -19,21 +20,9 @@ export const gitService = {
     let liveBranchList: string[] = [config.branch || 'main', 'staging'];
     const ghMatch = config.repoUrl.match(/github\.com\/([^/]+)\/([^/.]+)/i);
     if (config.provider === 'GitHub' && ghMatch && config.token?.trim()) {
-      try {
-        const res = await fetch(`https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}/branches`, {
-          headers: {
-            Authorization: `Bearer ${config.token.trim()}`,
-            Accept: 'application/vnd.github+json',
-          },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as Array<{ name: string }>;
-          if (Array.isArray(data) && data.length > 0) {
-            liveBranchList = data.map((b) => b.name);
-          }
-        }
-      } catch {
-        // Graceful fallback to local simulation inside sandboxed iframe
+      const branches = await fetchGitHubBranches(ghMatch[1], ghMatch[2], config.token);
+      if (branches && branches.length > 0) {
+        liveBranchList = branches;
       }
     }
 

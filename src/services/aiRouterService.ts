@@ -1,4 +1,5 @@
 import type { AIModelConfig, CustomInstruction, Project, StudioElement, ThemeMode } from '../types/pulsarity';
+import { executeByokRequest } from './clientCredentials';
 
 export interface AIRequestAttachment {
   name: string;
@@ -13,6 +14,9 @@ export interface AIRequestOptions {
   systemInstruction: string;
   includeComments: boolean;
   customInstructions: CustomInstruction[];
+  mode?: 'element' | 'direct-edit' | 'place' | 'compose' | 'review';
+  context?: string | Record<string, unknown>;
+  tokens?: Record<string, string | number | boolean>;
   jsonMode?: boolean;
   attachments?: AIRequestAttachment[];
 }
@@ -92,22 +96,29 @@ async function callServerGemini(
   options: AIRequestOptions,
   systemInstruction: string
 ): Promise<AIResponse> {
+  // Never forward custom BYOK apiKey/baseUrl or GitHub tokens to /api/ai/generate.
+  const payload: Record<string, unknown> = {
+    prompt: options.prompt,
+    systemInstruction,
+    model: options.model.modelId,
+  };
+  if (options.mode) payload.mode = options.mode;
+  if (options.context !== undefined) payload.context = options.context;
+  if (options.tokens) payload.tokens = options.tokens;
+  if (options.jsonMode !== undefined) payload.jsonMode = options.jsonMode;
+  if (options.attachments && options.attachments.length > 0) payload.attachments = options.attachments;
+
   const response = await fetch('/api/ai/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      prompt: options.prompt,
-      systemInstruction,
-      model: options.model.modelId,
-      jsonMode: options.jsonMode,
-      attachments: options.attachments,
-    }),
+    body: JSON.stringify(payload),
   });
 
   const data = (await response.json().catch(() => ({}))) as {
     ok?: boolean;
     text?: string;
     error?: string;
+    retryAfterSeconds?: number;
   };
 
   if (!response.ok) {
@@ -125,50 +136,11 @@ async function callCustomOpenAICompatible(
   options: AIRequestOptions,
   systemInstruction: string
 ): Promise<AIResponse> {
-  const { baseUrl, apiKey, modelId, provider } = options.model;
-  if (!baseUrl || !apiKey) {
-    throw new Error(`Custom model "${options.model.name}" is missing Base URL or API key.`);
-  }
-
-  const endpoint = baseUrl.replace(/\/$/, '') + (provider === 'Anthropic' ? '/v1/messages' : '/chat/completions');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (provider === 'Anthropic') {
-    headers['x-api-key'] = apiKey;
-    headers['anthropic-version'] = '2023-06-01';
-  } else {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const body =
-    provider === 'Anthropic'
-      ? {
-          model: modelId,
-          max_tokens: 1800,
-          system: systemInstruction,
-          messages: [{ role: 'user', content: options.prompt }],
-        }
-      : {
-          model: modelId,
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: options.prompt },
-          ],
-        };
-
-  const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Provider returned ${res.status}: ${errText.slice(0, 180) || 'Request failed'}`);
-  }
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    content?: Array<{ text?: string }>;
-  };
-  const text =
-    provider === 'Anthropic'
-      ? json.content?.[0]?.text ?? ''
-      : json.choices?.[0]?.message?.content ?? '';
-
+  const text = await executeByokRequest({
+    model: options.model,
+    prompt: options.prompt,
+    systemInstruction,
+  });
   return { text, modelName: options.model.name, usedLiveApi: true };
 }
 
@@ -190,10 +162,10 @@ export const aiRouterService = {
     if (model.isBuiltIn) {
       try {
         const res = await fetch('/api/health');
-        const data = (await res.json()) as { geminiConfigured?: boolean };
-        return data.geminiConfigured
+        const data = (await res.json()) as { aiConfigured?: boolean };
+        return data.aiConfigured
           ? { ok: true, message: 'Server-side Gemini API is ready.' }
-          : { ok: false, message: 'Server GEMINI_API_KEY is not configured in Settings > Secrets.' };
+          : { ok: false, message: 'Server GEMINI_API_KEY is not configured in the server environment.' };
       } catch {
         return { ok: false, message: 'Could not reach local API server.' };
       }

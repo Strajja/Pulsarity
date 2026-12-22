@@ -7,7 +7,7 @@
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
-    "test": "node --import tsx --test src/utils/aiRules.test.ts src/utils/color.test.ts src/utils/sanitize.test.ts src/utils/postMessage.test.ts src/services/aiRouterService.test.ts src/services/exportImport.test.ts",
+    "test": "node --import tsx --test src/utils/aiRules.test.ts src/utils/color.test.ts src/utils/sanitize.test.ts src/utils/postMessage.test.ts src/services/aiRouterService.test.ts src/services/exportImport.test.ts server/aiServer.test.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

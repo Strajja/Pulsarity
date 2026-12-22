@@ -38,13 +38,14 @@ Visual UI builder with an isolated **Element Studio (Mode 1)**, **Split Builder 
 | `TRUST_PROXY` | `false` | Enable only behind a trusted reverse proxy so `req.ip` reflects client IPs accurately. |
 | `AI_RATE_LIMIT_PER_MINUTE` | `20` | Per-IP sliding-window request limit per minute for `/api/ai/generate`. |
 | `AI_RATE_LIMIT_PER_DAY` | `100` | Per-IP sliding-window request limit per day for `/api/ai/generate`. |
+| `GEMINI_DEFAULT_MODEL` | `gemini-3.1-flash-lite` | Optional default model override validated against the allowlist (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-helium`). |
 | `AI_MAX_PAYLOAD_BYTES` | `102400` | Max JSON request size in bytes (100 KB) for `/api/ai/generate`. |
-| `AI_REQUEST_TIMEOUT_MS` | `25000` | Timeout in milliseconds for upstream Gemini calls (`AbortController`). |
+| `AI_REQUEST_TIMEOUT_MS` | `60000` | Timeout in milliseconds for upstream Gemini calls (`AbortController`). |
 
 ## API Endpoints
 
 - `GET /api/health` — Returns `{ "status": "ok", "aiConfigured": boolean }`. Never exposes secrets.
-- `POST /api/ai/generate` — Requires `Content-Type: application/json`, validates body shape (`prompt`, optional `model`, `mode`, `systemInstruction`, `context`, `tokens`, `jsonMode`, `attachments`), enforces the model allowlist (`gemini-helium`, `gemini-3.5-flash-lite`), 100 KB payload limit (`413`), sliding-window IP rate limit (`429` + `Retry-After`), missing key guard (`503`), and upstream timeout (`504`). Rejects client credential fields (`apiKey`, `token`, `githubToken`, etc.).
+- `POST /api/ai/generate` — Requires `Content-Type: application/json`, validates body shape (`prompt`, optional `model`, `mode`, `systemInstruction`, `context`, `tokens`, `jsonMode`, `attachments`), enforces the model allowlist (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-helium`; rejects `gemini-2.5-flash`), 100 KB payload limit (`413`), sliding-window IP rate limit (`429` + `Retry-After`), missing key guard (`503`), fast-fail upstream error mapping (`429 UPSTREAM_QUOTA_EXCEEDED`, `503 UPSTREAM_OVERLOADED`, `502 UPSTREAM_MODEL_UNAVAILABLE`), and upstream timeout (`504`). Rejects client credential fields (`apiKey`, `token`, `githubToken`, etc.).
 
 ## Client Credentials (BYOK & GitHub)
 

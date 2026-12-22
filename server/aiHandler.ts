@@ -4,12 +4,14 @@ import { GoogleGenAI } from '@google/genai';
 import { createDefaultRateLimiter, type RateLimiter } from './rateLimiter';
 
 export const DEFAULT_MAX_PAYLOAD_BYTES = 100 * 1024; // 100 KB
-export const DEFAULT_REQUEST_TIMEOUT_MS = 25_000;
-export const DEFAULT_MODEL = 'gemini-helium';
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+export const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 
 export const ALLOWED_GEMINI_MODELS = new Set<string>([
-  'gemini-helium',
+  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-helium',
 ]);
 
 export const ALLOWED_MODES = new Set<string>([
@@ -57,12 +59,14 @@ export interface UpstreamAiClient {
     input: string | Array<Record<string, unknown>>;
     systemInstruction?: string;
     jsonMode?: boolean;
+    timeoutMs: number;
     signal: AbortSignal;
   }): Promise<string>;
 }
 
 export interface ApiAppOptions {
   getApiKey?: () => string | undefined;
+  defaultModel?: string;
   rateLimiter?: RateLimiter;
   maxPayloadBytes?: number;
   requestTimeoutMs?: number;
@@ -78,6 +82,14 @@ class RequestTimeoutError extends Error {
   }
 }
 
+export function resolveDefaultModel(raw?: string): string {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (ALLOWED_GEMINI_MODELS.has(trimmed)) return trimmed;
+  }
+  return DEFAULT_MODEL;
+}
+
 export function resolveServerApiKey(raw?: string): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -85,14 +97,69 @@ export function resolveServerApiKey(raw?: string): string | null {
   return trimmed;
 }
 
+function extractUpstreamStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    response?: { status?: unknown };
+  };
+  for (const candidate of [e.status, e.statusCode, e.response?.status, e.code]) {
+    if (typeof candidate === 'number' && candidate >= 400 && candidate < 600) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function extractRetryAfterSeconds(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as {
+    retryAfterSeconds?: unknown;
+    headers?: { get?: (name: string) => string | null } | Record<string, unknown>;
+    response?: { headers?: { get?: (name: string) => string | null } | Record<string, unknown> };
+  };
+  if (typeof e.retryAfterSeconds === 'number' && Number.isFinite(e.retryAfterSeconds) && e.retryAfterSeconds > 0) {
+    return Math.min(86_400, Math.max(1, Math.ceil(e.retryAfterSeconds)));
+  }
+  const sources = [e.headers, e.response?.headers];
+  for (const h of sources) {
+    if (!h || typeof h !== 'object') continue;
+    let raw: unknown;
+    if ('get' in h && typeof h.get === 'function') {
+      raw = h.get('retry-after');
+    } else {
+      const rec = h as Record<string, unknown>;
+      raw = rec['retry-after'] ?? rec['Retry-After'];
+    }
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const num = Number(String(raw).trim());
+      if (Number.isFinite(num) && num > 0) {
+        return Math.min(86_400, Math.max(1, Math.ceil(num)));
+      }
+      const dateMs = Date.parse(String(raw));
+      if (Number.isFinite(dateMs)) {
+        const diffSec = Math.ceil((dateMs - Date.now()) / 1000);
+        if (diffSec > 0) return Math.min(86_400, diffSec);
+      }
+    }
+  }
+  return undefined;
+}
+
 function defaultAiClientFactory(apiKey: string): UpstreamAiClient {
   const ai = new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      // Disable silent client-level retries so 429/404/503 fail fast instead of stalling until timeout.
+      retryOptions: { attempts: 1, httpStatusCodes: [] },
+    },
   });
 
   return {
-    async generate({ model, input, systemInstruction, jsonMode, signal }) {
+    async generate({ model, input, systemInstruction, jsonMode, timeoutMs, signal }) {
       const payload: Record<string, unknown> = {
         model,
         input,
@@ -116,8 +183,15 @@ function defaultAiClientFactory(apiKey: string): UpstreamAiClient {
         signal.addEventListener('abort', () => reject(new RequestTimeoutError()), { once: true });
       });
 
+      // Explicitly disable per-request retries on Interactions ClientSDK too.
       const callPromise = ai.interactions.create(
-        payload as Parameters<typeof ai.interactions.create>[0]
+        payload as Parameters<typeof ai.interactions.create>[0],
+        {
+          retries: { strategy: 'none' },
+          retry_codes: [],
+          timeout_ms: timeoutMs,
+          fetchOptions: { signal },
+        }
       ) as Promise<{ output_text?: string }>;
 
       const interaction = await Promise.race([callPromise, abortPromise]);
@@ -140,7 +214,8 @@ function byteLength(str: string): number {
 
 export function validateGenerateBody(
   body: unknown,
-  maxPayloadBytes: number
+  maxPayloadBytes: number,
+  defaultModel: string = DEFAULT_MODEL
 ): { ok: true; data: GenerateRequestPayload } | { ok: false; status: number; code: string; error: string } {
   if (!isPlainObject(body)) {
     return {
@@ -173,7 +248,7 @@ export function validateGenerateBody(
     };
   }
 
-  let resolvedModel = DEFAULT_MODEL;
+  let resolvedModel = resolveDefaultModel(defaultModel);
   if (model !== undefined) {
     if (typeof model !== 'string' || !ALLOWED_GEMINI_MODELS.has(model)) {
       return {
@@ -410,6 +485,7 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
     (Number.isFinite(envTimeoutMs) && envTimeoutMs > 0 ? Math.floor(envTimeoutMs) : DEFAULT_REQUEST_TIMEOUT_MS);
 
   const getApiKey = options.getApiKey ?? (() => process.env.GEMINI_API_KEY);
+  const defaultModel = resolveDefaultModel(options.defaultModel ?? process.env.GEMINI_DEFAULT_MODEL);
   const rateLimiter = options.rateLimiter ?? createDefaultRateLimiter(process.env);
   const aiClientFactory = options.aiClientFactory ?? defaultAiClientFactory;
   const logger = options.logger ?? defaultLogger;
@@ -526,7 +602,7 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
       return;
     }
 
-    const validation = validateGenerateBody(req.body, maxPayloadBytes);
+    const validation = validateGenerateBody(req.body, maxPayloadBytes, defaultModel);
     if (!validation.ok) {
       logger({
         ts: new Date().toISOString(),
@@ -570,6 +646,7 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
         input,
         systemInstruction,
         jsonMode,
+        timeoutMs: requestTimeoutMs,
         signal: controller.signal,
       });
 
@@ -580,25 +657,44 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
         route: '/api/ai/generate',
         method: 'POST',
         status: 200,
-        model,
+        mappedModel: model,
         durationMs: Date.now() - startedAt,
       });
 
       res.status(200).json({ ok: true, model, text });
     } catch (err: unknown) {
       const isTimeout = err instanceof RequestTimeoutError || (err as { name?: string })?.name === 'AbortError';
-      const upstreamStatus = (err as { status?: number })?.status;
-      const status = isTimeout
-        ? 504
-        : typeof upstreamStatus === 'number' && upstreamStatus >= 400 && upstreamStatus < 600
-        ? upstreamStatus >= 500
-          ? 502
-          : upstreamStatus
-        : 502;
-      const code = isTimeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_ERROR';
-      const clientMessage = isTimeout
-        ? 'AI generation request timed out. Please try again.'
-        : 'AI generation failed due to an upstream service error.';
+      const upstreamStatus = extractUpstreamStatus(err);
+      const retryAfterSeconds = extractRetryAfterSeconds(err);
+
+      let status = 502;
+      let errorCode = 'UPSTREAM_ERROR';
+      let clientMessage = 'AI generation failed due to an upstream service error. Please try again.';
+
+      if (isTimeout) {
+        status = 504;
+        errorCode = 'UPSTREAM_TIMEOUT';
+        clientMessage = 'AI generation request timed out. Try switching to Gemini Flash Fast or retry shortly.';
+      } else if (upstreamStatus === 429) {
+        status = 429;
+        errorCode = 'UPSTREAM_QUOTA_EXCEEDED';
+        clientMessage = `Quota exceeded for "${model}". Switch to Gemini Flash Fast (gemini-3.1-flash-lite) or Pulsar Lite Coder (gemini-3.5-flash-lite), or retry later.`;
+        if (retryAfterSeconds) {
+          res.setHeader('Retry-After', String(retryAfterSeconds));
+        }
+      } else if (upstreamStatus === 503) {
+        status = 503;
+        errorCode = 'UPSTREAM_OVERLOADED';
+        clientMessage = `Model "${model}" is temporarily overloaded (high demand). Switch to Gemini Flash Fast (gemini-3.1-flash-lite) or try again shortly.`;
+      } else if (upstreamStatus === 404) {
+        status = 502;
+        errorCode = 'UPSTREAM_MODEL_UNAVAILABLE';
+        clientMessage = `Model "${model}" is unavailable for this API key. Switch to Gemini Flash Fast (gemini-3.1-flash-lite) or Gemini Pro Balanced (gemini-3.5-flash-lite).`;
+      } else if (upstreamStatus && upstreamStatus >= 400 && upstreamStatus < 500) {
+        status = upstreamStatus;
+        errorCode = 'UPSTREAM_ERROR';
+        clientMessage = 'The AI provider rejected this request. Check your prompt and selected model.';
+      }
 
       logger({
         ts: new Date().toISOString(),
@@ -607,12 +703,20 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
         route: '/api/ai/generate',
         method: 'POST',
         status,
-        model,
-        code,
+        upstreamStatus: upstreamStatus ?? (isTimeout ? 504 : undefined),
+        errorCode,
+        mappedModel: model,
         durationMs: Date.now() - startedAt,
       });
 
-      res.status(status).json({ error: clientMessage, code });
+      const responseBody: Record<string, unknown> = {
+        error: clientMessage,
+        code: errorCode,
+      };
+      if (retryAfterSeconds && status === 429) {
+        responseBody.retryAfterSeconds = retryAfterSeconds;
+      }
+      res.status(status).json(responseBody);
     } finally {
       clearTimeout(timer);
     }

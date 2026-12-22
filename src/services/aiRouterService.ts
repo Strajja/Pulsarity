@@ -92,6 +92,35 @@ export function assembleSystemPrompt(
   return sections.join('\n\n');
 }
 
+const CLIENT_FETCH_TIMEOUT_MS = 65_000;
+
+export function formatServerAiError(
+  status: number,
+  data: { error?: string; code?: string; retryAfterSeconds?: number },
+  modelName: string
+): string {
+  switch (data.code) {
+    case 'UPSTREAM_QUOTA_EXCEEDED': {
+      const hint = data.retryAfterSeconds ? ` Retry in ~${data.retryAfterSeconds}s.` : '';
+      return `Daily/rate quota exceeded for ${modelName}. Switch to Gemini Flash Fast or Pulsar Lite Coder and try again.${hint}`;
+    }
+    case 'UPSTREAM_OVERLOADED':
+      return `${modelName} is temporarily overloaded due to high demand. Switch to Gemini Flash Fast (3.1 Flash Lite) or try again shortly.`;
+    case 'UPSTREAM_MODEL_UNAVAILABLE':
+      return `${modelName} is unavailable for the configured API key. Switch to Gemini Flash Fast or Gemini Pro Balanced.`;
+    case 'UPSTREAM_TIMEOUT':
+      return `Generation timed out for ${modelName}. Switch to Gemini Flash Fast for faster responses or retry.`;
+    case 'RATE_LIMITED': {
+      const hint = data.retryAfterSeconds ? ` Retry in ${data.retryAfterSeconds}s.` : '';
+      return `Too many requests.${hint}`;
+    }
+    case 'AI_NOT_CONFIGURED':
+      return 'Server GEMINI_API_KEY is not configured. Add it to the server .env file and restart.';
+    default:
+      return data.error || `AI request failed with status ${status}`;
+  }
+}
+
 async function callServerGemini(
   options: AIRequestOptions,
   systemInstruction: string
@@ -108,21 +137,38 @@ async function callServerGemini(
   if (options.jsonMode !== undefined) payload.jsonMode = options.jsonMode;
   if (options.attachments && options.attachments.length > 0) payload.attachments = options.attachments;
 
-  const response = await fetch('/api/ai/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CLIENT_FETCH_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw new Error(
+        `Request timed out after ${Math.round(CLIENT_FETCH_TIMEOUT_MS / 1000)}s for ${options.model.name}. Switch to Gemini Flash Fast or try again.`
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const data = (await response.json().catch(() => ({}))) as {
     ok?: boolean;
     text?: string;
     error?: string;
+    code?: string;
     retryAfterSeconds?: number;
   };
 
   if (!response.ok) {
-    throw new Error(data.error || `AI request failed with status ${response.status}`);
+    throw new Error(formatServerAiError(response.status, data, options.model.name));
   }
 
   return {

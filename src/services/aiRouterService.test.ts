@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Project } from '../types/pulsarity';
-import { assembleSystemPrompt, buildDesignTokensInstruction, buildMandatoryStackInstruction } from './aiRouterService';
+import {
+  assembleSystemPrompt,
+  buildDesignTokensInstruction,
+  buildMandatoryStackInstruction,
+  formatServerAiError,
+} from './aiRouterService';
 
 const sampleProject = {
   id: 'p1',
@@ -61,4 +66,19 @@ test('buildDesignTokensInstruction includes colors, fonts, radius, spacing, and 
   );
   assert.ok(assembled.includes('MANDATORY PROJECT STACK'));
   assert.ok(assembled.includes('ACTIVE PROJECT DESIGN TOKENS'));
+});
+
+test('formatServerAiError maps upstream error codes to actionable UI messages', () => {
+  const q = formatServerAiError(429, { code: 'UPSTREAM_QUOTA_EXCEEDED', retryAfterSeconds: 30 }, 'Gemini Pro Balanced');
+  assert.match(q, /quota exceeded/i);
+  assert.match(q, /Gemini Flash Fast/);
+  assert.match(q, /30s/);
+
+  const o = formatServerAiError(503, { code: 'UPSTREAM_OVERLOADED' }, 'Pulsar UI Designer');
+  assert.match(o, /overloaded/i);
+  assert.match(o, /Gemini Flash Fast/);
+
+  const m = formatServerAiError(502, { code: 'UPSTREAM_MODEL_UNAVAILABLE' }, 'Custom Slot');
+  assert.match(m, /unavailable/i);
+  assert.match(m, /Gemini Flash Fast/);
 });

@@ -75,10 +75,64 @@
     cursor: pointer;
   }
 
-  input[type="range"],
   input[type="checkbox"],
   input[type="radio"] {
     accent-color: var(--pulsarity-accent);
+  }
+
+  /* Crisp thin track + accent thumb for range sliders (fixes solid light block rendering) */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--border-hairline);
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4px;
+    border-radius: 9999px;
+    background-color: var(--pulsarity-accent);
+    border: 2px solid var(--bg-surface);
+    box-shadow: 0 0 0 1px var(--pulsarity-accent-border);
+    transition: transform 120ms ease, background-color 120ms ease;
+  }
+
+  input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.12);
+    background-color: var(--pulsarity-accent-hover);
+  }
+
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--border-hairline);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    background-color: var(--pulsarity-accent);
+    border: 2px solid var(--bg-surface);
+    box-shadow: 0 0 0 1px var(--pulsarity-accent-border);
+    transition: transform 120ms ease, background-color 120ms ease;
+  }
+
+  input[type="range"]:hover::-moz-range-thumb {
+    transform: scale(1.12);
+    background-color: var(--pulsarity-accent-hover);
   }
 }
 

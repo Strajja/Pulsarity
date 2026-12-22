@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import { createApiApp, type ApiAppOptions } from './aiHandler';
+import {
+  ALLOWED_GEMINI_MODELS,
+  createApiApp,
+  DEFAULT_MODEL,
+  resolveDefaultModel,
+  type ApiAppOptions,
+} from './aiHandler';
 import { InMemorySlidingWindowRateLimiter } from './rateLimiter';
+import { BUILT_IN_AI_MODELS } from '../src/data/catalog';
 import { isAllowedByokEndpoint } from '../src/services/clientCredentials';
 import { buildExportFiles } from '../src/services/exportService';
 import type { Project } from '../src/types/pulsarity';
@@ -96,7 +103,7 @@ test('/api/ai/generate enforces method, Content-Type, JSON validity, model allow
       assert.equal(badJsonBody.code, 'INVALID_JSON');
       assert.equal('stack' in badJsonBody, false);
 
-      // Disallowed model
+      // Disallowed model (including retired gemini-2.5-flash)
       const badModelRes = await fetch(`${baseUrl}/api/ai/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -104,6 +111,14 @@ test('/api/ai/generate enforces method, Content-Type, JSON validity, model allow
       });
       assert.equal(badModelRes.status, 400);
       assert.equal(((await badModelRes.json()) as { code?: string }).code, 'INVALID_MODEL');
+
+      const retiredModelRes = await fetch(`${baseUrl}/api/ai/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'hi', model: 'gemini-2.5-flash' }),
+      });
+      assert.equal(retiredModelRes.status, 400);
+      assert.equal(((await retiredModelRes.json()) as { code?: string }).code, 'INVALID_MODEL');
 
       // Unsupported mode
       const badModeRes = await fetch(`${baseUrl}/api/ai/generate`, {
@@ -165,13 +180,13 @@ test('/api/ai/generate applies sliding-window rate limiting and returns 429 with
         mode: 'direct-edit',
         context: '<button data-node-id="b1">Old</button>',
         tokens: { primary: '#3F876A', radiusBase: 6 },
-        model: 'gemini-helium',
+        model: 'gemini-3.1-flash-lite',
       });
       const headers = { 'Content-Type': 'application/json' };
 
       const r1 = await fetch(`${baseUrl}/api/ai/generate`, { method: 'POST', headers, body });
       assert.equal(r1.status, 200);
-      assert.deepEqual(await r1.json(), { ok: true, model: 'gemini-helium', text: '<p>generated</p>' });
+      assert.deepEqual(await r1.json(), { ok: true, model: 'gemini-3.1-flash-lite', text: '<p>generated</p>' });
 
       const r2 = await fetch(`${baseUrl}/api/ai/generate`, { method: 'POST', headers, body });
       assert.equal(r2.status, 200);
@@ -254,6 +269,123 @@ test('/api/ai/generate handles upstream timeout (504) and sanitizes upstream err
       assert.equal(bodyText.includes('/internal/path'), false);
     }
   );
+});
+
+test('/api/ai/generate fails fast on upstream 429, 503, and 404 with actionable codes and safe logs', async () => {
+  // Upstream 429 -> HTTP 429 UPSTREAM_QUOTA_EXCEEDED + Retry-After forwarded
+  await withServer(
+    {
+      getApiKey: () => 'valid-test-key',
+      requestTimeoutMs: 5_000,
+      aiClientFactory: () => ({
+        generate: async () => {
+          const err = new Error('Free tier quota exceeded') as Error & {
+            status: number;
+            headers: Record<string, string>;
+          };
+          err.status = 429;
+          err.headers = { 'retry-after': '42' };
+          throw err;
+        },
+      }),
+    },
+    async (baseUrl, logs) => {
+      const start = Date.now();
+      const res = await fetch(`${baseUrl}/api/ai/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Hello', model: 'gemini-helium' }),
+      });
+      assert.ok(Date.now() - start < 1_000);
+      assert.equal(res.status, 429);
+      assert.equal(res.headers.get('retry-after'), '42');
+      const json = (await res.json()) as { code?: string; retryAfterSeconds?: number; error?: string };
+      assert.equal(json.code, 'UPSTREAM_QUOTA_EXCEEDED');
+      assert.equal(json.retryAfterSeconds, 42);
+      assert.ok(json.error?.includes('gemini-3.1-flash-lite'));
+
+      const failLog = logs.find((l) => l.errorCode === 'UPSTREAM_QUOTA_EXCEEDED');
+      assert.ok(failLog);
+      assert.equal(failLog.upstreamStatus, 429);
+      assert.equal(failLog.mappedModel, 'gemini-helium');
+      assert.equal(typeof failLog.durationMs, 'number');
+    }
+  );
+
+  // Upstream 503 -> HTTP 503 UPSTREAM_OVERLOADED
+  await withServer(
+    {
+      getApiKey: () => 'valid-test-key',
+      requestTimeoutMs: 5_000,
+      aiClientFactory: () => ({
+        generate: async () => {
+          const err = new Error('High demand') as Error & { status: number };
+          err.status = 503;
+          throw err;
+        },
+      }),
+    },
+    async (baseUrl, logs) => {
+      const res = await fetch(`${baseUrl}/api/ai/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Hello', model: 'gemini-3.5-flash' }),
+      });
+      assert.equal(res.status, 503);
+      const json = (await res.json()) as { code?: string };
+      assert.equal(json.code, 'UPSTREAM_OVERLOADED');
+      const failLog = logs.find((l) => l.errorCode === 'UPSTREAM_OVERLOADED');
+      assert.equal(failLog?.upstreamStatus, 503);
+      assert.equal(failLog?.mappedModel, 'gemini-3.5-flash');
+    }
+  );
+
+  // Upstream 404 -> HTTP 502 UPSTREAM_MODEL_UNAVAILABLE (sanitized)
+  await withServer(
+    {
+      getApiKey: () => 'secret-404-key',
+      requestTimeoutMs: 5_000,
+      aiClientFactory: () => ({
+        generate: async () => {
+          const err = new Error('Model missing with secret-404-key') as Error & { status: number };
+          err.status = 404;
+          throw err;
+        },
+      }),
+    },
+    async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Hello', model: 'gemini-3.5-flash-lite' }),
+      });
+      assert.equal(res.status, 502);
+      const bodyText = await res.text();
+      assert.equal(bodyText.includes('secret-404-key'), false);
+      const json = JSON.parse(bodyText) as { code?: string };
+      assert.equal(json.code, 'UPSTREAM_MODEL_UNAVAILABLE');
+    }
+  );
+});
+
+test('model allowlist and built-in UI slot mappings avoid gemini-helium defaults and reject gemini-2.5-flash', () => {
+  assert.equal(DEFAULT_MODEL, 'gemini-3.1-flash-lite');
+  assert.equal(resolveDefaultModel(undefined), 'gemini-3.1-flash-lite');
+  assert.equal(resolveDefaultModel('gemini-2.5-flash'), 'gemini-3.1-flash-lite');
+  assert.equal(resolveDefaultModel('gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
+  assert.equal(ALLOWED_GEMINI_MODELS.has('gemini-2.5-flash'), false);
+  assert.equal(ALLOWED_GEMINI_MODELS.has('gemini-helium'), true);
+
+  const byName = new Map(BUILT_IN_AI_MODELS.map((m) => [m.name, m.modelId]));
+  assert.equal(byName.get('Gemini Flash Fast'), 'gemini-3.1-flash-lite');
+  assert.equal(byName.get('Pulsar Compact'), 'gemini-3.1-flash-lite');
+  assert.equal(byName.get('Pulsar Lite Coder'), 'gemini-3.5-flash-lite');
+  assert.equal(byName.get('Gemini Pro Balanced'), 'gemini-3.5-flash-lite');
+  assert.equal(byName.get('Pulsar UI Designer'), 'gemini-3.5-flash');
+  for (const m of BUILT_IN_AI_MODELS) {
+    assert.notEqual(m.modelId, 'gemini-helium');
+    assert.ok(ALLOWED_GEMINI_MODELS.has(m.modelId));
+  }
 });
 
 test('client credential isolation: BYOK endpoint guard and export ZIP exclude tokens/keys', () => {

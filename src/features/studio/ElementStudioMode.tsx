@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ELEMENT_CATEGORIES, ELEMENT_CATALOG, createElementFromCatalog } from '../../data/catalog';
-import { aiRouterService, buildMandatoryStackInstruction } from '../../services/aiRouterService';
+import { aiRouterService, buildDesignTokensInstruction, buildMandatoryStackInstruction } from '../../services/aiRouterService';
 import { useApp } from '../../store/AppContext';
 import type { InteractiveState, StylingEngine } from '../../types/pulsarity';
 import { contrastRatio, getWcagBadge } from '../../utils/color';
@@ -45,6 +45,7 @@ export const ElementStudioMode: React.FC = () => {
     allModels,
     getAISlotSettings,
     instructions,
+    preferences,
     notify,
   } = useApp();
 
@@ -114,7 +115,7 @@ export const ElementStudioMode: React.FC = () => {
         const res = await aiRouterService.run({
           model,
           prompt: `Assemble a complete responsive HTML page body using Tailwind classes from these saved elements: ${selectedRefNames.map((n) => `@${n}`).join(', ') || activeElement.name}.\nLayout instructions: ${composerPrompt}\nReturn ONLY clean HTML markup.`,
-          systemInstruction: buildMandatoryStackInstruction(activeProject),
+          systemInstruction: `${buildMandatoryStackInstruction(activeProject)}\n\n${buildDesignTokensInstruction(activeProject, preferences.theme)}`,
           includeComments: slot1.includeComments,
           customInstructions: instructions.filter((i) => i.enabledForAI1),
         });

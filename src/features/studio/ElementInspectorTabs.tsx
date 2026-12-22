@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Lock, Paperclip, Play, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { aiRouterService, buildMandatoryStackInstruction, type AIRequestAttachment } from '../../services/aiRouterService';
+import { aiRouterService, buildDesignTokensInstruction, buildMandatoryStackInstruction, type AIRequestAttachment } from '../../services/aiRouterService';
 import { useApp } from '../../store/AppContext';
 import type { AnimationCategory, StudioElement } from '../../types/pulsarity';
 import { canDeleteInstruction } from '../../utils/aiRules';
@@ -43,6 +43,7 @@ export const ElementInspectorTabs: React.FC<ElementInspectorTabsProps> = ({ onRe
     deleteInstruction,
     setApiModelsModalOpen,
     media,
+    preferences,
     notify,
   } = useApp();
 
@@ -118,7 +119,8 @@ export const ElementInspectorTabs: React.FC<ElementInspectorTabsProps> = ({ onRe
     setPreviousElement(JSON.parse(JSON.stringify(activeElement)));
     try {
       const stackRule = buildMandatoryStackInstruction(activeProject, activeElement.stylingOverride);
-      const sys = `${stackRule}\n\nYou are AI #1 (Element Designer). Return ONLY valid JSON with optional keys: name, text, subtext, backgroundColor, textColor, borderColor, radius (number px), paddingX (number px), paddingY (number px), fontSize (number px), fontWeight (number).`;
+      const tokenRule = buildDesignTokensInstruction(activeProject, preferences.theme);
+      const sys = `${stackRule}\n\n${tokenRule}\n\nYou are AI #1 (Element Designer). Return ONLY valid JSON with optional keys: name, text, subtext, backgroundColor, textColor, borderColor, radius (number px), paddingX (number px), paddingY (number px), fontSize (number px), fontWeight (number).`;
       const prompt = `Mode: ${aiMode === 'modify' ? 'Modify current element' : 'Generate completely new'}\nCurrent Element: ${JSON.stringify({ name: activeElement.name, tag: activeElement.tag, text: activeElement.content.text, backgroundColor: activeElement.styles.backgroundColor, textColor: activeElement.styles.textColor, radius: activeElement.styles.radiusTopLeft })}\nUser Request: ${aiPrompt}`;
 
       const res = await aiRouterService.run({

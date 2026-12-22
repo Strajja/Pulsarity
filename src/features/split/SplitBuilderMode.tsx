@@ -21,14 +21,21 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_ELEMENT_STYLES, DEFAULT_MOTION } from '../../data/catalog';
-import { aiRouterService, buildMandatoryStackInstruction, type AIRequestAttachment } from '../../services/aiRouterService';
+import { aiRouterService, buildDesignTokensInstruction, buildMandatoryStackInstruction, type AIRequestAttachment } from '../../services/aiRouterService';
 import { useApp } from '../../store/AppContext';
 import type { DOMNodeSummary, StudioElement } from '../../types/pulsarity';
 import { prepareElementInstanceForPlacement } from '../../utils/aiRules';
 import { generateElementHtmlSnippet } from '../../utils/elementCodeGen';
 import {
+  isTrustedIframeMessageEvent,
+  isValidNodeId,
+  MSG_NODE_SELECTED,
+  MSG_SYNC_INSPECT,
+} from '../../utils/postMessage';
+import {
   ensureDataNodeIds,
   extractDomTree,
+  extractLocalNodeContext,
   getNodeOuterHtml,
   mutateDomByNodeId,
   performNodeAction,
@@ -83,12 +90,21 @@ export const SplitBuilderMode: React.FC = () => {
   // Right panel tabs
   const [rightTab, setRightTab] = useState<RightTab>('place');
 
-  // Placement & AI #2 state
+  // Placement, Direct Edit & AI #2 state
   const [elementSourceId, setElementSourceId] = useState<string>(pendingSplitSourceId || '__active__');
   const [insertPos, setInsertPos] = useState<InsertPos>('inside-end');
+  const [directEditPrompt, setDirectEditPrompt] = useState('');
+  const [directEditing, setDirectEditing] = useState(false);
   const [ai2Prompt, setAi2Prompt] = useState('');
   const [ai2Running, setAi2Running] = useState(false);
-  const [pendingDiff, setPendingDiff] = useState<{ before: string; after: string; summary: string } | null>(null);
+  const [pendingDiff, setPendingDiff] = useState<{
+    before: string;
+    after: string;
+    beforeSnippet: string;
+    afterSnippet: string;
+    summary: string;
+    mode: 'direct-edit' | 'place';
+  } | null>(null);
   const [attachments, setAttachments] = useState<AIRequestAttachment[]>([]);
   const attachRef = useRef<HTMLInputElement>(null);
 
@@ -123,7 +139,8 @@ export const SplitBuilderMode: React.FC = () => {
   // Build sandboxed iframe srcDoc with safe inspect postMessage bridge
   const srcDoc = useMemo(() => {
     const clean = sanitizeHtml(taggedHtml);
-    const accent = preferences.accentHex;
+    const accent = /^#[0-9a-fA-F]{3,8}$/.test(preferences.accentHex) ? preferences.accentHex : '#3F876A';
+    const parentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
     const gridStyle = showGrid
       ? `body::after{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(to right, rgba(148,163,184,0.12) 1px, transparent 1px),linear-gradient(to bottom, rgba(148,163,184,0.12) 1px, transparent 1px);background-size:32px 32px;z-index:9998;}`
       : '';
@@ -146,14 +163,19 @@ ${clean}
 <script>
 (function(){
   var inspectOn = ${inspectEnabled ? 'true' : 'false'};
+  var parentOrigin = ${JSON.stringify(parentOrigin)};
   var badge = document.getElementById('__pulsar_badge__');
   var hovered = null;
-  var selectedId = ${JSON.stringify(selectedNodeId)};
+  var selectedId = ${JSON.stringify(isValidNodeId(selectedNodeId, true) ? selectedNodeId : '')};
+  var nodeIdRe = /^[a-zA-Z0-9_:-]{0,128}$/;
 
   function highlightSelected(){
     document.querySelectorAll('.__pulsar-selected').forEach(function(el){ el.classList.remove('__pulsar-selected'); });
-    if(selectedId){
-      var el = document.querySelector('[data-node-id="' + selectedId + '"]');
+    if(selectedId && nodeIdRe.test(selectedId)){
+      var safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(selectedId)
+        : selectedId.replace(/["\\\\]/g, '\\\\$&');
+      var el = document.querySelector('[data-node-id="' + safeId + '"]');
       if(el) el.classList.add('__pulsar-selected');
     }
   }
@@ -162,14 +184,14 @@ ${clean}
   function getBreadcrumb(el){
     var parts = [];
     var cur = el;
-    while(cur && cur !== document.body && parts.length < 5){
+    while(cur && cur !== document.body && parts.length < 8){
       var t = cur.tagName.toLowerCase();
       if(cur.id) t += '#' + cur.id;
       else if(typeof cur.className === 'string' && cur.className.trim()){
         var first = cur.className.trim().split(/\\s+/)[0];
         if(first && !first.startsWith('__pulsar')) t += '.' + first;
       }
-      parts.unshift(t);
+      parts.unshift(t.slice(0, 80));
       cur = cur.parentElement;
     }
     return parts;
@@ -196,15 +218,16 @@ ${clean}
   });
 
   window.addEventListener('message', function(ev){
-    if(ev.data && ev.data.type === 'PULSARITY_SYNC_INSPECT'){
-      if(typeof ev.data.inspectEnabled === 'boolean'){
-        inspectOn = ev.data.inspectEnabled;
-        if(!inspectOn && hovered){ hovered.classList.remove('__pulsar-hover'); badge.style.display = 'none'; }
-      }
-      if(typeof ev.data.selectedNodeId === 'string'){
-        selectedId = ev.data.selectedNodeId;
-        highlightSelected();
-      }
+    if(ev.source !== window.parent) return;
+    if(ev.origin !== parentOrigin && ev.origin !== 'null') return;
+    if(!ev.data || typeof ev.data !== 'object' || ev.data.type !== '${MSG_SYNC_INSPECT}') return;
+    if(typeof ev.data.inspectEnabled === 'boolean'){
+      inspectOn = ev.data.inspectEnabled;
+      if(!inspectOn && hovered){ hovered.classList.remove('__pulsar-hover'); badge.style.display = 'none'; }
+    }
+    if(typeof ev.data.selectedNodeId === 'string' && nodeIdRe.test(ev.data.selectedNodeId)){
+      selectedId = ev.data.selectedNodeId;
+      highlightSelected();
     }
   });
 
@@ -215,14 +238,15 @@ ${clean}
     e.preventDefault();
     e.stopPropagation();
     var nid = t.getAttribute('data-node-id') || '';
+    if(!nodeIdRe.test(nid)) nid = '';
     selectedId = nid;
     highlightSelected();
     window.parent.postMessage({
-      type: 'PULSARITY_NODE_SELECTED',
+      type: '${MSG_NODE_SELECTED}',
       nodeId: nid,
-      tag: t.tagName.toLowerCase(),
+      tagName: t.tagName.toLowerCase().slice(0, 32),
       breadcrumb: getBreadcrumb(t)
-    }, '*');
+    }, parentOrigin && parentOrigin !== 'null' ? parentOrigin : '*');
   }, true);
 })();
 </script>
@@ -230,21 +254,24 @@ ${clean}
 </html>`;
   }, [taggedHtml, preferences.accentHex, showGrid]);
 
-  // Sync inspect mode & selected node highlight smoothly without reloading iframe
+  // Sync inspect mode & selected node highlight smoothly without reloading iframe.
+  // Sandboxed srcdoc iframes (without allow-same-origin) have opaque origin 'null',
+  // so targetOrigin '*' is required for parent -> iframe non-sensitive UI sync messages.
   useEffect(() => {
     iframeRef.current?.contentWindow?.postMessage(
-      { type: 'PULSARITY_SYNC_INSPECT', inspectEnabled, selectedNodeId },
+      { type: MSG_SYNC_INSPECT, inspectEnabled, selectedNodeId },
       '*'
     );
   }, [inspectEnabled, selectedNodeId]);
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
-      if (e.data && e.data.type === 'PULSARITY_NODE_SELECTED') {
-        setSelectedNodeId(e.data.nodeId || '');
-        setSelectedTag(e.data.tag || 'div');
-        setBreadcrumb(Array.isArray(e.data.breadcrumb) ? e.data.breadcrumb : []);
+      if (!isTrustedIframeMessageEvent(e, iframeRef.current?.contentWindow, window.location.origin)) {
+        return;
       }
+      setSelectedNodeId(e.data.nodeId);
+      setSelectedTag(e.data.tagName);
+      setBreadcrumb(e.data.breadcrumb);
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
@@ -281,23 +308,41 @@ ${clean}
     notify('Inserted element directly', `${instanceCopy.name} (${insertPos})`, 'success');
   };
 
-  const handleRunAI2 = async () => {
-    setAi2Running(true);
+  const handleDirectEditSelected = async () => {
+    if (!selectedNodeId) {
+      notify('Select an element first', 'Click any node on the canvas or DOM Tree.', 'warning');
+      return;
+    }
+    if (!directEditPrompt.trim()) {
+      notify('Enter an edit prompt', 'Describe how to update the selected element.', 'warning');
+      return;
+    }
+    const localCtx = extractLocalNodeContext(taggedHtml, selectedNodeId);
+    if (!localCtx) {
+      notify('Selected node not found', 'Re-select the element on the canvas.', 'warning');
+      return;
+    }
+
+    setDirectEditing(true);
     try {
-      const instanceCopy = prepareElementInstanceForPlacement(chosenElement);
-      const elementCopyHtml = generateElementHtmlSnippet(instanceCopy);
-      const mutationNote =
-        slot2.mutationMode === 'preserve'
-          ? 'ELEMENT MUTATION RULE: Preserve the exact inserted element copy unmodified. Only adjust surrounding spacing/container if required.'
-          : 'ELEMENT MUTATION RULE: You may adapt colors, spacing, or typography of the inserted INSTANCE ONLY to fit the rest of the website cleanly. Never alter the original Library component.';
-      const autoFitNote = slot2.autoFitEnabled
-        ? 'PROTECTED AUTO-FIT RULE: Automatically place elements cleanly, scale spacing, alignment, contrast, and responsive breakpoints to match the rest of the website without breaking existing layout.'
-        : 'Auto-fit rule disabled by user.';
-      const sys = `${buildMandatoryStackInstruction(activeProject)}\n\n${autoFitNote}\n${mutationNote}\nReturn ONLY the full updated HTML markup for the page body.`;
+      const tokenRule = buildDesignTokensInstruction(activeProject, preferences.theme);
+      const sys = [
+        buildMandatoryStackInstruction(activeProject),
+        tokenRule,
+        'LOCAL-CONTEXT DIRECT EDIT MODE: You are editing ONLY the provided target HTML block.',
+        'Return ONLY the updated HTML markup for that single element block (no markdown fences, no full page wrapper, no <html> or <body> tags).',
+      ].join('\n\n');
+
+      const prompt = [
+        `Target Node ID: ${localCtx.nodeId}`,
+        `Parent Context: <${localCtx.parentTag}${localCtx.parentClassName ? ` class="${localCtx.parentClassName}"` : ''}>`,
+        `Selected Block HTML:\n${localCtx.outerHtml}`,
+        `Edit Instruction: ${directEditPrompt.trim()}`,
+      ].join('\n\n');
 
       const res = await aiRouterService.run({
         model: selectedModel2,
-        prompt: `Current Page HTML:\n${taggedHtml}\n\nTarget Node ID: ${selectedNodeId || '(append to root)'}\nPlacement Position: ${insertPos}\nElement HTML to insert (${chosenElement.name}):\n${elementCopyHtml}\n\nUser placement instruction: ${ai2Prompt || 'Place cleanly with balanced spacing and mobile responsiveness.'}`,
+        prompt,
         systemInstruction: sys,
         includeComments: slot2.includeComments,
         customInstructions: instructions.filter((i) => i.enabledForAI2),
@@ -305,12 +350,81 @@ ${clean}
       });
 
       const cleanOut = res.text.replace(/^```html\s*/i, '').replace(/```$/i, '').trim();
-      const nextHtml = cleanOut.includes('<') ? ensureDataNodeIds(cleanOut) : mutateDomByNodeId(taggedHtml, selectedNodeId, insertPos, elementCopyHtml);
+      const sanitizedFragment = sanitizeHtml(cleanOut);
+      if (!sanitizedFragment.includes('<')) {
+        throw new Error('Model did not return valid HTML markup for the selected element.');
+      }
+
+      const nextHtml = mutateDomByNodeId(taggedHtml, selectedNodeId, 'replace', sanitizedFragment);
+      setPendingDiff({
+        before: taggedHtml,
+        after: nextHtml,
+        beforeSnippet: localCtx.outerHtml,
+        afterSnippet: ensureDataNodeIds(sanitizedFragment),
+        summary: `Direct Edit patch for <${localCtx.tagName}> [${localCtx.nodeId}] from ${res.modelName} (local-context only). Review Before/After below.`,
+        mode: 'direct-edit',
+      });
+      notify('Direct edit diff ready', 'Review Before/After and accept or revert.', 'info');
+    } catch (err: unknown) {
+      notify('Direct Edit failed', (err as Error).message, 'error');
+    } finally {
+      setDirectEditing(false);
+    }
+  };
+
+  const handleRunAI2 = async () => {
+    setAi2Running(true);
+    try {
+      const instanceCopy = prepareElementInstanceForPlacement(chosenElement);
+      const elementCopyHtml = generateElementHtmlSnippet(instanceCopy);
+      const localCtx = selectedNodeId ? extractLocalNodeContext(taggedHtml, selectedNodeId) : null;
+      const mutationNote =
+        slot2.mutationMode === 'preserve'
+          ? 'ELEMENT MUTATION RULE: Preserve the exact inserted element copy unmodified. Only adjust surrounding spacing/container if required.'
+          : 'ELEMENT MUTATION RULE: You may adapt colors, spacing, or typography of the inserted INSTANCE ONLY to fit the rest of the website cleanly. Never alter the original Library component.';
+      const autoFitNote = slot2.autoFitEnabled
+        ? 'PROTECTED AUTO-FIT RULE: Automatically place elements cleanly, scale spacing, alignment, contrast, and responsive breakpoints to match the rest of the website without breaking existing layout.'
+        : 'Auto-fit rule disabled by user.';
+      const tokenRule = buildDesignTokensInstruction(activeProject, preferences.theme);
+      const useLocalContext = Boolean(localCtx);
+      const outputInstruction = useLocalContext
+        ? 'LOCAL-CONTEXT MODE: Return ONLY the HTML fragment to insert/replace for the target block (no full page wrapper, no markdown fences).'
+        : 'Return ONLY the full updated HTML markup for the page body.';
+      const sys = `${buildMandatoryStackInstruction(activeProject)}\n\n${tokenRule}\n\n${autoFitNote}\n${mutationNote}\n${outputInstruction}`;
+
+      const prompt = useLocalContext && localCtx
+        ? `Target Node ID: ${localCtx.nodeId}\nParent Context: <${localCtx.parentTag}${localCtx.parentClassName ? ` class="${localCtx.parentClassName}"` : ''}>\nTarget Block HTML:\n${localCtx.outerHtml}\n\nPlacement Position: ${insertPos}\nElement HTML to insert (${chosenElement.name}):\n${elementCopyHtml}\n\nUser placement instruction: ${ai2Prompt || 'Place cleanly with balanced spacing and mobile responsiveness.'}`
+        : `Current Page HTML:\n${taggedHtml}\n\nTarget Node ID: (append to root)\nPlacement Position: ${insertPos}\nElement HTML to insert (${chosenElement.name}):\n${elementCopyHtml}\n\nUser placement instruction: ${ai2Prompt || 'Place cleanly with balanced spacing and mobile responsiveness.'}`;
+
+      const res = await aiRouterService.run({
+        model: selectedModel2,
+        prompt,
+        systemInstruction: sys,
+        includeComments: slot2.includeComments,
+        customInstructions: instructions.filter((i) => i.enabledForAI2),
+        attachments,
+      });
+
+      const cleanOut = res.text.replace(/^```html\s*/i, '').replace(/```$/i, '').trim();
+      const sanitizedOut = sanitizeHtml(cleanOut);
+      const nextHtml = useLocalContext && localCtx
+        ? mutateDomByNodeId(
+            taggedHtml,
+            localCtx.nodeId,
+            insertPos,
+            sanitizedOut.includes('<') ? sanitizedOut : elementCopyHtml
+          )
+        : sanitizedOut.includes('<')
+        ? ensureDataNodeIds(sanitizedOut)
+        : mutateDomByNodeId(taggedHtml, selectedNodeId, insertPos, elementCopyHtml);
 
       setPendingDiff({
         before: taggedHtml,
         after: nextHtml,
-        summary: `Proposed patch from ${res.modelName} (${slot2.mutationMode === 'preserve' ? 'element preserved' : 'instance adapted'}). Original library item remains untouched.`,
+        beforeSnippet: localCtx ? localCtx.outerHtml : taggedHtml,
+        afterSnippet: sanitizedOut.includes('<') ? ensureDataNodeIds(sanitizedOut) : ensureDataNodeIds(elementCopyHtml),
+        summary: `Proposed patch from ${res.modelName} (${slot2.mutationMode === 'preserve' ? 'element preserved' : 'instance adapted'}${useLocalContext ? ', local-context only' : ''}). Original library item remains untouched.`,
+        mode: 'place',
       });
       notify('AI #2 diff ready', 'Review and accept or reject changes.', 'info');
     } catch (err: unknown) {
@@ -494,7 +608,7 @@ ${clean}
                 srcDoc={srcDoc}
                 onLoad={() => {
                   iframeRef.current?.contentWindow?.postMessage(
-                    { type: 'PULSARITY_SYNC_INSPECT', inspectEnabled, selectedNodeId },
+                    { type: MSG_SYNC_INSPECT, inspectEnabled, selectedNodeId },
                     '*'
                   );
                 }}
@@ -541,13 +655,37 @@ ${clean}
         <div className="flex-1 min-h-0 overflow-y-auto">
           {rightTab === 'place' && (
             <div className="p-4 space-y-4 text-xs">
-              {/* Target + Source */}
+              {/* Target + Direct Edit Selected */}
               <div className="p-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-app)] space-y-2">
-                <div className="text-[10px] font-semibold text-[var(--text-subtle)]">Selected DOM Target</div>
+                <div className="flex items-center justify-between">
+                  <div className="text-[10px] font-semibold text-[var(--text-subtle)]">Selected DOM Target</div>
+                  {selectedNodeId && (
+                    <span className="text-[9px] font-mono text-[var(--text-subtle)]">local-context mode</span>
+                  )}
+                </div>
                 {selectedNodeId ? (
-                  <div className="font-mono text-[11px]">
-                    &lt;{selectedTag}&gt; <span style={{ color: 'var(--pulsarity-accent)' }}>{selectedNodeId}</span>
-                  </div>
+                  <>
+                    <div className="font-mono text-[11px]">
+                      &lt;{selectedTag}&gt; <span style={{ color: 'var(--pulsarity-accent)' }}>{selectedNodeId}</span>
+                    </div>
+                    <textarea
+                      value={directEditPrompt}
+                      onChange={(e) => setDirectEditPrompt(e.target.value)}
+                      rows={2}
+                      aria-label="Direct edit prompt for selected element"
+                      placeholder={`Describe edit for <${selectedTag}> (sends only this block + parent tag + Design Tokens)...`}
+                      className="w-full px-2 py-1.5 text-[11px] rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                    />
+                    <button
+                      type="button"
+                      disabled={directEditing || !directEditPrompt.trim()}
+                      onClick={handleDirectEditSelected}
+                      className="w-full py-1.5 text-[11px] font-semibold rounded text-white disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--pulsarity-accent)' }}
+                    >
+                      {directEditing ? 'Patching Selected...' : 'Direct Edit Selected'}
+                    </button>
+                  </>
                 ) : (
                   <div className="text-[11px] text-[var(--text-muted)]">
                     Click any element in the live website (or DOM Tree) to target it. Otherwise inserts into page root.
@@ -766,15 +904,28 @@ ${clean}
                 {/* Before / After Diff Safety Gate */}
                 {pendingDiff && (
                   <div className="p-3 rounded-md border bg-[var(--bg-app)] space-y-2.5" style={{ borderColor: 'var(--pulsarity-accent)' }}>
-                    <div className="text-[11px] font-semibold">Pending AI #2 Diff Review</div>
+                    <div className="text-[11px] font-semibold">
+                      {pendingDiff.mode === 'direct-edit' ? 'Direct Edit Before / After Review' : 'Pending AI #2 Diff Review'}
+                    </div>
                     <p className="text-[10px] text-[var(--text-muted)]">{pendingDiff.summary}</p>
+                    <div className="grid grid-cols-1 gap-1.5 text-[10px] font-mono">
+                      <div className="rounded border border-rose-500/30 bg-rose-500/5 p-2 max-h-28 overflow-auto">
+                        <div className="text-[9px] font-sans font-semibold text-rose-400 mb-1">Before</div>
+                        <pre className="whitespace-pre-wrap break-all text-[var(--text-muted)]">{pendingDiff.beforeSnippet.slice(0, 1200)}</pre>
+                      </div>
+                      <div className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 max-h-28 overflow-auto">
+                        <div className="text-[9px] font-sans font-semibold text-emerald-400 mb-1">After</div>
+                        <pre className="whitespace-pre-wrap break-all text-[var(--text-primary)]">{pendingDiff.afterSnippet.slice(0, 1200)}</pre>
+                      </div>
+                    </div>
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           updateActivePageHtml(pendingDiff.after, true);
                           setPendingDiff(null);
-                          notify('Changes accepted', 'Updated live canvas with unique data-node-id tags.', 'success');
+                          if (pendingDiff.mode === 'direct-edit') setDirectEditPrompt('');
+                          notify('Changes accepted', 'Updated live canvas (use Undo/Redo in header to step back).', 'success');
                         }}
                         className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-semibold rounded text-white"
                         style={{ backgroundColor: 'var(--pulsarity-accent)' }}
@@ -789,7 +940,7 @@ ${clean}
                         }}
                         className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 text-[11px] rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)]"
                       >
-                        <X className="w-3.5 h-3.5" /> Reject
+                        <X className="w-3.5 h-3.5" /> Revert
                       </button>
                     </div>
                   </div>

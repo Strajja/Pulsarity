@@ -1,4 +1,4 @@
-import type { AIModelConfig, CustomInstruction, Project, StudioElement } from '../types/pulsarity';
+import type { AIModelConfig, CustomInstruction, Project, StudioElement, ThemeMode } from '../types/pulsarity';
 
 export interface AIRequestAttachment {
   name: string;
@@ -41,6 +41,28 @@ export function buildMandatoryStackInstruction(
     parts.push(`- Companion Backend Hint: ${project.backendHint}`);
   }
   parts.push(`Never switch framework, language, or styling away from these locked rules.`);
+  return parts.join('\n');
+}
+
+export function buildDesignTokensInstruction(
+  project: Project,
+  theme?: ThemeMode
+): string {
+  const t = project.tokens;
+  const parts = [
+    `ACTIVE PROJECT DESIGN TOKENS (USE CONSISTENTLY):`,
+    `- Theme: ${theme || 'dark'}`,
+    `- Primary Color: ${t.primary}`,
+    `- Accent Color: ${t.accent}`,
+    `- Surface Color: ${t.surface}`,
+    `- Text Color: ${t.text}`,
+    `- Font Family (Display): ${t.fontDisplay}`,
+    `- Font Family (Body): ${t.fontBody}`,
+    `- Font Family (Mono): ${t.fontMono}`,
+    `- Border Radius: ${t.radiusBase}px`,
+    `- Spacing Unit: ${t.spacingUnit}px`,
+    `Prefer these tokens for colors, typography, radius, and spacing rather than inventing unrelated palettes.`,
+  ];
   return parts.join('\n');
 }
 
